@@ -148,15 +148,19 @@ onBeforeUnmount(stopPolling)
 <template>
   <div class="page">
     <div class="card intro">
-      <div>
-        <div class="intro-title">账号池</div>
-        <div class="intro-desc">
-          可多次扫码登录，添加多个账号。采集任务会按最久未用轮换可用账号：多个账号时自动并发提速，
-          只有一个账号时单账号串行；并配合随机等待、真人停顿、随机滚动等方式降低风控概率。
-          被风控冻结的账号可在这里手动启用。
+      <div class="intro-main">
+        <div class="intro-icon">
+          <el-icon :size="20"><User /></el-icon>
+        </div>
+        <div class="intro-text">
+          <div class="intro-title">账号池</div>
+          <div class="intro-desc">
+            支持多次扫码登录添加多个账号；采集任务按最久未用轮换可用账号，多账号自动并发提速。
+            被风控冻结的账号可在此手动启用。
+          </div>
         </div>
       </div>
-      <el-button type="primary" @click="openQrDialog">
+      <el-button type="primary" class="pressable" @click="openQrDialog">
         <el-icon><Plus /></el-icon>
         <span>扫码登录</span>
       </el-button>
@@ -168,30 +172,42 @@ onBeforeUnmount(stopPolling)
         :data="accounts"
         empty-text="暂无账号，点击右上角「扫码登录」添加"
       >
-        <el-table-column prop="nickname" label="账号" min-width="170" />
+        <el-table-column label="账号" min-width="170">
+          <template #default="{ row }">
+            <div class="account-cell">
+              <el-avatar :size="30" class="account-avatar">{{ (row.nickname || '抖').slice(0, 1) }}</el-avatar>
+              <span class="account-name">{{ row.nickname }}</span>
+            </div>
+          </template>
+        </el-table-column>
         <el-table-column label="状态" width="100">
           <template #default="{ row }">
             <el-tag :type="row.status === 'active' ? 'success' : 'danger'" effect="light">
+              <span class="status-dot" :class="row.status === 'active' ? 'ok' : 'bad'"></span>
               {{ row.status === 'active' ? '可用' : '已冻结' }}
             </el-tag>
           </template>
         </el-table-column>
         <el-table-column label="风险等级" width="100">
           <template #default="{ row }">
-            <span class="num">{{ row.risk_level }}</span>
+            <span class="num risk">{{ row.risk_level }}</span>
           </template>
         </el-table-column>
         <el-table-column label="Cookie" width="100">
-          <template #default="{ row }">{{ row.has_cookie ? '已保存' : '无' }}</template>
+          <template #default="{ row }">
+            <span class="privacy" :class="{ on: row.has_cookie }">{{ row.has_cookie ? '已保存' : '无' }}</span>
+          </template>
         </el-table-column>
         <el-table-column label="登录态" width="100">
-          <template #default="{ row }">{{ row.has_storage_state ? '已保存' : '无' }}</template>
+          <template #default="{ row }">
+            <span class="privacy" :class="{ on: row.has_storage_state }">{{ row.has_storage_state ? '已保存' : '无' }}</span>
+          </template>
         </el-table-column>
         <el-table-column label="最近使用" width="160">
-          <template #default="{ row }">{{ formatTime(row.last_used_at) }}</template>
+          <template #default="{ row }"><span class="time num">{{ formatTime(row.last_used_at) }}</span></template>
         </el-table-column>
         <el-table-column label="添加时间" width="160">
-          <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
+          <template #default="{ row }"><span class="time num">{{ formatTime(row.created_at) }}</span></template>
         </el-table-column>
         <el-table-column label="操作" width="130" fixed="right">
           <template #default="{ row }">
@@ -255,26 +271,111 @@ onBeforeUnmount(stopPolling)
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 24px;
-  padding: 18px 20px;
+  gap: 16px;
+  padding: 14px 16px;
+  flex-wrap: wrap;
+}
+
+.intro-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.intro-icon {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  color: var(--brand);
+  background: var(--brand-soft);
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  border-radius: 13px;
+}
+
+.intro-text {
+  min-width: 0;
 }
 
 .intro-title {
-  margin-bottom: 6px;
   font-size: 15px;
   font-weight: 600;
   color: var(--text-primary);
 }
 
 .intro-desc {
-  max-width: 680px;
-  font-size: 13px;
-  line-height: 1.6;
+  margin-top: 2px;
+  max-width: 700px;
+  font-size: 12.5px;
+  line-height: 1.55;
   color: var(--text-secondary);
 }
 
 .table-card {
-  padding: 8px 12px 12px;
+  padding: 6px 10px 10px;
+  overflow: hidden;
+}
+
+.account-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.account-avatar {
+  flex: 0 0 auto;
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.account-name {
+  font-weight: 500;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  border-radius: 50%;
+}
+
+.status-dot.ok {
+  background: #12b76a;
+  box-shadow: 0 0 6px rgba(18, 183, 106, 0.55);
+}
+
+.status-dot.bad {
+  background: #f04438;
+}
+
+.risk {
+  font-weight: 600;
+}
+
+.privacy {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.privacy.on {
+  color: #0b9a59;
+  font-weight: 500;
+}
+
+.time {
+  font-size: 12px;
+  color: var(--text-secondary);
 }
 
 .qr-body {
@@ -289,8 +390,9 @@ onBeforeUnmount(stopPolling)
 .qr-image {
   width: 200px;
   height: 200px;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  border-radius: 16px;
+  box-shadow: 0 8px 24px rgba(31, 38, 135, 0.12);
 }
 
 .qr-tip {

@@ -403,10 +403,9 @@ onBeforeUnmount(() => {
   <div class="page" v-loading="loading">
     <div class="header">
       <div class="header-left">
-        <el-button text class="back-btn" @click="router.push('/tasks')">
-          <el-icon><ArrowLeft /></el-icon>
-          返回
-        </el-button>
+        <button class="back-pill pressable" aria-label="返回任务列表" @click="router.push('/tasks')">
+          <el-icon :size="16"><ArrowLeft /></el-icon>
+        </button>
         <h2 class="task-title">{{ detail?.name || '任务详情' }}</h2>
         <el-tag v-if="detail" :type="statusMeta[detail.status].type" effect="light">
           <span v-if="detail.status === 'running'" class="pulse-dot"></span>
@@ -812,7 +811,13 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 4px 0;
+  padding: 10px 14px;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--glass-shadow), var(--glass-inner);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(180%);
+  backdrop-filter: blur(var(--glass-blur)) saturate(180%);
 }
 
 .header-left {
@@ -822,9 +827,22 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
-.back-btn {
-  padding-left: 0;
-  color: var(--text-secondary);
+.back-pill {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  border-radius: 50%;
+  box-shadow: 0 4px 14px rgba(31, 38, 135, 0.1);
+  cursor: pointer;
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
 }
 
 .btn-icon {
@@ -854,7 +872,7 @@ onBeforeUnmount(() => {
 }
 
 .error-alert {
-  border-radius: 12px;
+  border-radius: var(--radius-md);
 }
 
 /* 顶部区域：左侧视频预览，右侧任务信息 + 分片进度，左右两栏等高、底部对齐 */
@@ -880,11 +898,17 @@ onBeforeUnmount(() => {
 
 .video-preview-card {
   display: flex;
+  overflow: hidden;
   flex: 1;
   align-items: stretch;
   gap: 14px;
   padding: 16px;
   min-width: 0;
+}
+
+.info-card,
+.shard-card {
+  transition: box-shadow var(--dur-mid) var(--ease-ios);
 }
 
 /* 封面按手机竖屏比例 9:16 展示，高度跟随卡片高度，避免底部留白 */
@@ -896,8 +920,9 @@ onBeforeUnmount(() => {
   max-height: 420px;
   aspect-ratio: 9 / 16;
   overflow: hidden;
-  border-radius: 10px;
-  background: #f2f3f5;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.5);
+  box-shadow: 0 8px 24px rgba(22, 24, 35, 0.12);
   cursor: pointer;
 }
 
@@ -920,7 +945,7 @@ onBeforeUnmount(() => {
   font-size: 12px;
   color: var(--text-secondary);
   text-align: center;
-  background: linear-gradient(135deg, #fff1f4, #f5f7fa);
+  background: linear-gradient(135deg, rgba(254, 44, 85, 0.1), rgba(78, 132, 255, 0.08));
 }
 
 .cover-id {
@@ -936,13 +961,36 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   color: #fff;
-  background: rgba(0, 0, 0, 0.22);
+  background: rgba(22, 24, 35, 0.28);
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
   opacity: 0;
-  transition: opacity 0.2s;
+  transition: opacity var(--dur-mid) var(--ease-ios);
+}
+
+.play-mask .el-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  background: rgba(255, 255, 255, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: 50%;
+  transform: scale(0.85);
+  transition: transform var(--dur-mid) var(--ease-spring);
 }
 
 .video-cover:hover .play-mask {
   opacity: 1;
+}
+
+.video-cover:hover .play-mask .el-icon {
+  transform: scale(1);
+}
+
+.video-cover:active .play-mask .el-icon {
+  transform: scale(0.92);
 }
 
 .video-meta {
@@ -974,9 +1022,10 @@ onBeforeUnmount(() => {
 
 .video-avatar {
   flex: 0 0 auto;
-  background: #feeaee;
+  background: var(--brand-soft);
   color: var(--brand);
   font-size: 12px;
+  font-weight: 600;
 }
 
 .author-name {
@@ -1081,6 +1130,16 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 640px) {
+  .header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .header-right {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
   .video-preview-card {
     flex-direction: column;
   }
@@ -1181,9 +1240,10 @@ onBeforeUnmount(() => {
 
 .user-avatar {
   flex: 0 0 auto;
-  background: #feeaee;
+  background: var(--brand-soft);
   color: var(--brand);
   font-size: 12px;
+  font-weight: 600;
 }
 
 .user-info {
@@ -1199,8 +1259,8 @@ onBeforeUnmount(() => {
 
 .author-tag {
   flex: 0 0 auto;
-  border-color: #fed5dd;
-  background: #feeaee;
+  border-color: transparent;
+  background: var(--brand-soft);
   color: var(--brand);
 }
 

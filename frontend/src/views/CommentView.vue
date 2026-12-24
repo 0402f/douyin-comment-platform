@@ -188,7 +188,7 @@ onMounted(() => {
 
 <template>
   <div class="page">
-    <div class="mode-bar">
+    <div class="card mode-bar">
       <el-radio-group v-model="viewMode" @change="handleModeChange">
         <el-radio-button value="tasks">按任务查看</el-radio-button>
         <el-radio-button value="all">全部评论</el-radio-button>
@@ -199,9 +199,10 @@ onMounted(() => {
     <template v-if="viewMode === 'tasks'">
       <div v-loading="taskStatsLoading" class="task-grid">
         <div
-          v-for="item in taskStats"
+          v-for="(item, index) in taskStats"
           :key="item.task_id"
-          class="card task-card"
+          class="card card-pressable task-card"
+          :style="{ animationDelay: `${index * 45}ms` }"
           @click="goTaskDetail(item.task_id)"
         >
           <div class="task-card-head">
@@ -288,7 +289,7 @@ onMounted(() => {
               <el-radio-button value="digg">最热</el-radio-button>
             </el-radio-group>
           </div>
-          <div class="filter-item">
+          <div class="filter-item filter-check">
             <label class="filter-label">范围</label>
             <el-checkbox v-model="filters.include_replies" @change="handleSearch">
               包含二级回复
@@ -314,7 +315,7 @@ onMounted(() => {
                   :key="name + index"
                   size="small"
                   effect="plain"
-                  class="task-tag"
+                  class="task-tag pressable"
                   @click="goTask(row.task_ids[index])"
                 >
                   {{ name }}
@@ -336,7 +337,7 @@ onMounted(() => {
           <el-table-column label="用户" width="210">
             <template #default="{ row }">
               <div class="user-cell">
-                <el-avatar :size="26" :src="row.user_avatar || undefined" class="user-avatar">
+                <el-avatar :size="28" :src="row.user_avatar || undefined" class="user-avatar">
                   {{ avatarText(row) }}
                 </el-avatar>
                 <div class="user-info">
@@ -428,7 +429,9 @@ onMounted(() => {
 .mode-bar {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 14px;
+  padding: 10px 14px;
+  flex-wrap: wrap;
 }
 
 .mode-tip {
@@ -438,7 +441,7 @@ onMounted(() => {
 
 .task-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
   gap: 16px;
   min-height: 120px;
 }
@@ -446,13 +449,24 @@ onMounted(() => {
 .task-card {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 18px 20px;
-  cursor: pointer;
+  gap: 11px;
+  padding: 17px 18px;
+  animation: card-in 0.45s var(--ease-ios) backwards;
+}
+
+@keyframes card-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .task-card:hover {
-  border-color: #fec0cc;
+  border-color: rgba(254, 44, 85, 0.35);
 }
 
 .task-card-head {
@@ -464,7 +478,7 @@ onMounted(() => {
 
 .task-name {
   overflow: hidden;
-  font-size: 15px;
+  font-size: 14.5px;
   font-weight: 600;
   color: var(--text-primary);
   text-overflow: ellipsis;
@@ -483,9 +497,9 @@ onMounted(() => {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
-  padding: 12px 0;
-  border-top: 1px solid var(--border-color);
-  border-bottom: 1px solid var(--border-color);
+  padding: 11px 0;
+  border-top: 1px solid rgba(22, 24, 35, 0.06);
+  border-bottom: 1px solid rgba(22, 24, 35, 0.06);
 }
 
 .stat {
@@ -493,14 +507,15 @@ onMounted(() => {
 }
 
 .stat-num {
-  font-size: 20px;
-  font-weight: 600;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
   color: var(--text-primary);
 }
 
 .stat-label {
   margin-top: 2px;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--text-secondary);
 }
 
@@ -517,39 +532,46 @@ onMounted(() => {
 
 .task-link {
   color: var(--brand);
-  font-weight: 500;
+  font-weight: 600;
+  transition: transform var(--dur-fast) var(--ease-spring);
+}
+
+.task-card:hover .task-link {
+  transform: translateX(2px);
 }
 
 .filter-card {
-  padding: 18px 20px;
+  padding: 14px 16px;
 }
 
 .filter-row {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: 16px;
+  gap: 12px 14px;
 }
 
 .filter-item {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
 }
 
 .filter-label {
-  font-size: 12px;
-  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-tertiary);
+  padding-left: 2px;
 }
 
 .filter-input {
-  width: 200px;
+  width: 190px;
 }
 
 .filter-actions {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   margin-left: auto;
 }
 
@@ -558,7 +580,7 @@ onMounted(() => {
 }
 
 .table-card {
-  padding: 4px 4px 0;
+  padding: 6px 10px 0;
   overflow: hidden;
 }
 
@@ -606,9 +628,10 @@ onMounted(() => {
 
 .user-avatar {
   flex: 0 0 auto;
-  background: #feeaee;
+  background: var(--brand-soft);
   color: var(--brand);
   font-size: 12px;
+  font-weight: 600;
 }
 
 .user-info {
@@ -624,8 +647,8 @@ onMounted(() => {
 
 .author-tag {
   flex: 0 0 auto;
-  border-color: #fed5dd;
-  background: #feeaee;
+  border-color: transparent;
+  background: var(--brand-soft);
   color: var(--brand);
 }
 
@@ -680,6 +703,6 @@ onMounted(() => {
 .pagination {
   display: flex;
   justify-content: flex-end;
-  padding: 16px 12px;
+  padding: 14px 8px;
 }
 </style>

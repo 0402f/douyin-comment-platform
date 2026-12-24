@@ -79,6 +79,12 @@ function handleFilter() {
   loadTasks()
 }
 
+function selectStatus(status: TaskStatus | '') {
+  if (query.status === status) return
+  query.status = status
+  handleFilter()
+}
+
 function handlePageChange(page: number) {
   query.page = page
   loadTasks()
@@ -241,32 +247,37 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="page">
-    <div class="toolbar">
-      <el-button type="primary" @click="openDialog">
-        <el-icon class="btn-icon"><Plus /></el-icon>
-        新建任务
-      </el-button>
-      <el-select
-        v-model="query.status"
-        placeholder="全部状态"
-        class="status-filter"
-        @change="handleFilter"
-      >
-        <el-option
-          v-for="option in statusOptions"
-          :key="option.value"
-          :label="option.label"
-          :value="option.value"
-        />
-      </el-select>
+    <div class="card toolbar">
+      <div class="toolbar-left">
+        <el-button type="primary" class="new-btn" @click="openDialog">
+          <el-icon class="btn-icon"><Plus /></el-icon>
+          新建任务
+        </el-button>
+        <div class="status-chips">
+          <button
+            v-for="option in statusOptions"
+            :key="option.value"
+            class="chip pressable"
+            :class="{ active: query.status === option.value }"
+            @click="selectStatus(option.value)"
+          >
+            {{ option.label }}
+          </button>
+        </div>
+      </div>
+      <span class="toolbar-count num">共 {{ total }} 个任务</span>
     </div>
 
     <div class="card table-card">
       <el-table v-loading="loading" :data="tasks" row-key="id" style="width: 100%">
-        <el-table-column prop="name" label="任务名" min-width="180" show-overflow-tooltip />
-        <el-table-column label="目标" min-width="220" show-overflow-tooltip>
+        <el-table-column prop="name" label="任务名" min-width="180" show-overflow-tooltip>
           <template #default="{ row }">
-            <span class="target">{{ row.target_value }}</span>
+            <span class="task-name pressable" @click="router.push(`/tasks/${row.id}`)">{{ row.name }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="目标" min-width="200" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span class="target num">{{ row.target_value }}</span>
           </template>
         </el-table-column>
         <el-table-column label="状态" width="110">
@@ -421,24 +432,78 @@ onBeforeUnmount(() => {
 .toolbar {
   display: flex;
   align-items: center;
-  gap: 12px;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 16px;
+  flex-wrap: wrap;
+}
+
+.toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 
 .btn-icon {
   margin-right: 4px;
 }
 
-.status-filter {
-  width: 160px;
+.status-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 3px;
+  background: rgba(22, 24, 35, 0.05);
+  border-radius: 999px;
+}
+
+.chip {
+  height: 30px;
+  padding: 0 13px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: transparent;
+  border: none;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background var(--dur-fast) ease, color var(--dur-fast) ease,
+    transform var(--dur-fast) var(--ease-spring), box-shadow var(--dur-fast) ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.chip:hover {
+  color: var(--text-primary);
+}
+
+.chip.active {
+  background: #fff;
+  color: var(--brand);
+  font-weight: 600;
+  box-shadow: 0 2px 8px rgba(22, 24, 35, 0.12);
+}
+
+.toolbar-count {
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
 }
 
 .table-card {
-  padding: 4px 4px 0;
+  padding: 6px 10px 0;
   overflow: hidden;
 }
 
-.target {
+.task-name {
+  font-weight: 500;
   color: var(--text-primary);
+}
+
+.target {
+  font-size: 12px;
+  color: var(--text-secondary);
 }
 
 .time {
@@ -466,7 +531,7 @@ onBeforeUnmount(() => {
 .pagination {
   display: flex;
   justify-content: flex-end;
-  padding: 16px 12px;
+  padding: 14px 8px;
 }
 
 .form-hint {

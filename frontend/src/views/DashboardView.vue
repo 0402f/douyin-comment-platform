@@ -17,28 +17,28 @@ const metrics = computed(() => [
     value: overview.value?.task_total ?? 0,
     icon: 'Files',
     color: '#FE2C55',
-    bg: 'rgba(254, 44, 85, 0.1)'
+    bg: 'linear-gradient(135deg, rgba(254, 44, 85, 0.16), rgba(254, 44, 85, 0.04))'
   },
   {
     label: '运行中任务',
     value: overview.value?.running_task ?? 0,
     icon: 'VideoPlay',
-    color: '#2E7CF6',
-    bg: 'rgba(46, 124, 246, 0.1)'
+    color: '#3B82F6',
+    bg: 'linear-gradient(135deg, rgba(59, 130, 246, 0.16), rgba(59, 130, 246, 0.04))'
   },
   {
     label: '评论总数',
     value: overview.value?.comment_total ?? 0,
     icon: 'ChatDotRound',
     color: '#12B76A',
-    bg: 'rgba(18, 183, 106, 0.1)'
+    bg: 'linear-gradient(135deg, rgba(18, 183, 106, 0.16), rgba(18, 183, 106, 0.04))'
   },
   {
     label: '今日新增',
     value: overview.value?.today_comment ?? 0,
     icon: 'TrendCharts',
     color: '#F79009',
-    bg: 'rgba(247, 144, 9, 0.1)'
+    bg: 'linear-gradient(135deg, rgba(247, 144, 9, 0.16), rgba(247, 144, 9, 0.04))'
   }
 ])
 
@@ -74,43 +74,53 @@ function renderChart() {
   if (!chart) chart = echarts.init(chartRef.value)
 
   chart.setOption({
-    grid: { left: 8, right: 18, top: 26, bottom: 6, containLabel: true },
+    grid: { left: 8, right: 18, top: 28, bottom: 6, containLabel: true },
     tooltip: {
       trigger: 'axis',
-      backgroundColor: '#fff',
-      borderColor: '#EEF0F3',
+      backgroundColor: 'rgba(255, 255, 255, 0.88)',
+      borderColor: 'rgba(255, 255, 255, 0.8)',
       borderWidth: 1,
+      padding: [10, 14],
       textStyle: { color: '#161823', fontSize: 12 },
-      axisPointer: { type: 'line', lineStyle: { color: '#E4E7EC' } }
+      extraCssText:
+        'border-radius: 14px; box-shadow: 0 12px 32px rgba(31, 38, 135, 0.16); backdrop-filter: blur(16px);',
+      axisPointer: { type: 'line', lineStyle: { color: 'rgba(254, 44, 85, 0.25)', width: 1 } }
     },
     xAxis: {
       type: 'category',
       boundaryGap: false,
       data: trend.value.map((item) => item.date),
-      axisLine: { lineStyle: { color: '#EEF0F3' } },
+      axisLine: { lineStyle: { color: 'rgba(22, 24, 35, 0.08)' } },
       axisTick: { show: false },
-      axisLabel: { color: '#6B7280', fontSize: 12 }
+      axisLabel: { color: '#8a90a0', fontSize: 12 }
     },
     yAxis: {
       type: 'value',
-      splitLine: { lineStyle: { color: '#F2F4F7' } },
-      axisLabel: { color: '#6B7280', fontSize: 12 }
+      splitLine: { lineStyle: { color: 'rgba(22, 24, 35, 0.05)', type: 'dashed' } },
+      axisLabel: { color: '#8a90a0', fontSize: 12 }
     },
     series: [
       {
         name: '采集评论数',
         type: 'line',
-        smooth: true,
-        showSymbol: true,
+        smooth: 0.45,
+        showSymbol: false,
         symbol: 'circle',
-        symbolSize: 6,
+        symbolSize: 8,
         data: trend.value.map((item) => item.count),
-        lineStyle: { width: 2, color: '#FE2C55' },
+        lineStyle: {
+          width: 3,
+          color: '#FE2C55',
+          shadowColor: 'rgba(254, 44, 85, 0.35)',
+          shadowBlur: 12,
+          shadowOffsetY: 6
+        },
         itemStyle: { color: '#FE2C55', borderColor: '#fff', borderWidth: 2 },
+        emphasis: { itemStyle: { borderWidth: 3, shadowBlur: 10 } },
         areaStyle: {
           color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-            { offset: 0, color: 'rgba(254, 44, 85, 0.18)' },
-            { offset: 1, color: 'rgba(254, 44, 85, 0.01)' }
+            { offset: 0, color: 'rgba(254, 44, 85, 0.22)' },
+            { offset: 1, color: 'rgba(254, 44, 85, 0)' }
           ])
         }
       }
@@ -145,9 +155,9 @@ onBeforeUnmount(() => {
 <template>
   <div class="page" v-loading="loading">
     <div class="metrics">
-      <div v-for="item in metrics" :key="item.label" class="card metric-card">
+      <div v-for="(item, index) in metrics" :key="item.label" class="card metric-card" :style="{ animationDelay: `${index * 60}ms` }">
         <div class="metric-icon" :style="{ background: item.bg, color: item.color }">
-          <el-icon :size="20"><component :is="item.icon" /></el-icon>
+          <el-icon :size="21"><component :is="item.icon" /></el-icon>
         </div>
         <div class="metric-body">
           <div class="metric-label">{{ item.label }}</div>
@@ -202,7 +212,7 @@ onBeforeUnmount(() => {
           <el-table-column label="用户" width="160">
             <template #default="{ row }">
               <div class="recent-user">
-                <el-avatar :size="24" :src="row.user_avatar || undefined" class="recent-avatar">
+                <el-avatar :size="26" :src="row.user_avatar || undefined" class="recent-avatar">
                   {{ (row.user_name || '匿').slice(0, 1) }}
                 </el-avatar>
                 <div class="recent-user-info">
@@ -227,7 +237,7 @@ onBeforeUnmount(() => {
                   :key="name + index"
                   size="small"
                   effect="plain"
-                  class="recent-task-tag"
+                  class="recent-task-tag pressable"
                   @click="goTask(row.task_ids[index])"
                 >
                   {{ name }}
@@ -257,35 +267,55 @@ onBeforeUnmount(() => {
 .page {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 16px;
 }
 
 .metrics {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 20px;
+  gap: 16px;
 }
 
 .metric-card {
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 20px;
+  padding: 18px;
+  animation: card-in 0.5s var(--ease-ios) backwards;
+  transition: transform var(--dur-mid) var(--ease-spring),
+    box-shadow var(--dur-mid) var(--ease-ios), background var(--dur-mid) var(--ease-ios);
+}
+
+.metric-card:hover {
+  transform: translateY(-3px);
+}
+
+@keyframes card-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .metric-icon {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 10px;
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.65);
 }
 
 .metric-body {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
   min-width: 0;
 }
 
@@ -295,16 +325,17 @@ onBeforeUnmount(() => {
 }
 
 .metric-value {
-  font-size: 24px;
-  font-weight: 600;
+  font-size: 25px;
+  font-weight: 700;
   line-height: 1.1;
+  letter-spacing: -0.03em;
   color: var(--text-primary);
 }
 
 .panels {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-  gap: 20px;
+  gap: 16px;
 }
 
 .chart-card {
@@ -335,7 +366,13 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 12px;
   padding: 11px 8px;
-  border-bottom: 1px solid var(--border-color);
+  border-radius: 12px;
+  border-bottom: 1px solid rgba(22, 24, 35, 0.05);
+  transition: background var(--dur-fast) ease;
+}
+
+.top-item:hover {
+  background: rgba(255, 255, 255, 0.55);
 }
 
 .top-item:last-child {
@@ -346,18 +383,19 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 6px;
-  background: #f2f4f7;
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  background: rgba(22, 24, 35, 0.06);
   color: var(--text-secondary);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .rank-top {
-  background: rgba(254, 44, 85, 0.1);
-  color: var(--brand);
+  background: linear-gradient(135deg, #fe2c55, #ff6b8b);
+  color: #fff;
+  box-shadow: 0 4px 10px var(--brand-glow);
 }
 
 .top-info {
@@ -414,7 +452,7 @@ onBeforeUnmount(() => {
 
 .recent-avatar {
   flex: 0 0 auto;
-  background: #feeaee;
+  background: var(--brand-soft);
   color: var(--brand);
   font-size: 12px;
 }
@@ -461,5 +499,37 @@ onBeforeUnmount(() => {
 .recent-time {
   font-size: 12px;
   color: var(--text-secondary);
+}
+
+@media (max-width: 1100px) {
+  .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .panels {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 560px) {
+  .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .metric-card {
+    padding: 14px;
+    gap: 10px;
+  }
+
+  .metric-icon {
+    width: 38px;
+    height: 38px;
+    border-radius: 12px;
+  }
+
+  .metric-value {
+    font-size: 20px;
+  }
 }
 </style>
