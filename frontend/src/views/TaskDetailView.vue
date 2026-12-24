@@ -276,10 +276,6 @@ function formatCount(value: number) {
   return value >= 10000 ? `${(value / 10000).toFixed(1)}万` : String(value)
 }
 
-function shortId(value: string) {
-  return value.length > 8 ? `…${value.slice(-8)}` : value
-}
-
 function imageCount(comment: Comment) {
   if (!comment.images) return 0
   try {
@@ -732,13 +728,6 @@ onBeforeUnmount(() => {
                 </span>
               </div>
             </div>
-          </template>
-        </el-table-column>
-        <el-table-column label="作品" min-width="150">
-          <template #default="{ row }">
-            <span class="video-title" :title="row.aweme_id">
-              {{ row.video_desc || `作品 ${shortId(row.aweme_id)}` }}
-            </span>
           </template>
         </el-table-column>
         <el-table-column label="点赞" width="76" align="right">
@@ -1304,15 +1293,6 @@ onBeforeUnmount(() => {
 .reply-to {
   font-size: 12px;
   color: var(--text-secondary);
-}
-
-.video-title {
-  display: block;
-  overflow: hidden;
-  font-size: 13px;
-  color: var(--text-primary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .ip,
