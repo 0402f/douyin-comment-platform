@@ -25,17 +25,31 @@ from app.workers.celery_app import celery_app
 logger = logging.getLogger(__name__)
 
 
+# 进程内线程执行时，同一任务只允许一个采集线程在跑，避免重复领取同一任务
+_runner_lock = threading.Lock()
+_active_runners: set[int] = set()
+
+
 def dispatch_task(task_id: int) -> None:
     """按配置执行任务：celery 投递到队列，thread 在本进程后台线程跑。"""
     if settings.task_executor == "celery":
         run_task.delay(task_id)
         return
 
+    with _runner_lock:
+        if task_id in _active_runners:
+            logger.warning("任务 %s 已有采集线程在运行，忽略重复投递", task_id)
+            return
+        _active_runners.add(task_id)
+
     def _target() -> None:
         try:
             run_task(task_id)
         except Exception:
             logger.exception("任务 %s 执行失败", task_id)
+        finally:
+            with _runner_lock:
+                _active_runners.discard(task_id)
 
     threading.Thread(target=_target, name=f"crawl-task-{task_id}", daemon=True).start()
 
@@ -530,16 +544,16 @@ def _run_shard_parallel(
             taken.add(page)
             return page
 
-    def next_contiguous() -> int:
-        with lock:
-            page = start_page
-            while page in completed:
-                page += 1
-            return page
+    def next_contiguous_locked() -> int:
+        # 调用方必须已持有 lock（threading.Lock 不可重入）
+        page = start_page
+        while page in completed:
+            page += 1
+        return page
 
     def snapshot() -> tuple[int, int, int]:
         with lock:
-            return next_contiguous(), state["fetched"], state["total"]
+            return next_contiguous_locked(), state["fetched"], state["total"]
 
     def worker(index: int, account: Account) -> None:
         thread_db = SessionLocal()
