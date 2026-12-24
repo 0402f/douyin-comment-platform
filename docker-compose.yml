@@ -1,0 +1,72 @@
+services:
+  db:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: douyin
+      MYSQL_USER: douyin
+      MYSQL_PASSWORD: douyin
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - mysqldata:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-proot"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes
+    volumes:
+      - redisdata:/data
+
+  backend:
+    build:
+      context: ./backend
+      target: api
+    environment:
+      DATABASE_URL: mysql+pymysql://douyin:douyin@db:3306/douyin?charset=utf8mb4
+      REDIS_URL: redis://redis:6379/0
+      CORS_ORIGINS: http://localhost:5173,http://localhost:8080
+      # 容器内使用 Celery 队列执行采集任务
+      TASK_EXECUTOR: celery
+      # 演示模式：不访问抖音，用构造数据跑通全链路；接入真实采集时改为 false
+      CRAWL_MOCK: "true"
+      SIGN_SERVICE_URL: ""
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+  worker:
+    build:
+      context: ./backend
+      target: worker
+    environment:
+      DATABASE_URL: mysql+pymysql://douyin:douyin@db:3306/douyin?charset=utf8mb4
+      REDIS_URL: redis://redis:6379/0
+      TASK_EXECUTOR: celery
+      CRAWL_MOCK: "true"
+      SIGN_SERVICE_URL: ""
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    # Chromium 需要更大的共享内存
+    shm_size: "1gb"
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      - backend
+
+volumes:
+  mysqldata:
+  redisdata:

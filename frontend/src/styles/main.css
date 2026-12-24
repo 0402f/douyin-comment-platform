@@ -1,0 +1,166 @@
+/* ---------- 主题变量 ---------- */
+:root {
+  --brand: #fe2c55;
+  --text-primary: #161823;
+  --text-secondary: #6b7280;
+  --border-color: #eef0f3;
+  --page-bg: #f7f8fa;
+
+  /* 覆盖 Element Plus 主色及其派生色 */
+  --el-color-primary: #fe2c55;
+  --el-color-primary-light-3: #fe6b87;
+  --el-color-primary-light-5: #fe96aa;
+  --el-color-primary-light-7: #fec0cc;
+  --el-color-primary-light-8: #fed5dd;
+  --el-color-primary-light-9: #feeaee;
+  --el-color-primary-dark-2: #cb2344;
+
+  --el-text-color-primary: #161823;
+  --el-text-color-regular: #3f4451;
+  --el-text-color-secondary: #6b7280;
+  --el-border-color: #e4e7ec;
+  --el-border-color-light: #eef0f3;
+  --el-border-color-lighter: #eef0f3;
+  --el-border-radius-base: 8px;
+  --el-box-shadow-light: 0 4px 16px rgba(22, 24, 35, 0.06);
+}
+
+/* ---------- 基础重置 ---------- */
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background: var(--page-bg);
+  color: var(--text-primary);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
+    'Microsoft YaHei', sans-serif;
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+/* 数字统一使用等宽字体 */
+.num {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 通用卡片 ---------- */
+.card {
+  background: #fff;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.card:hover {
+  box-shadow: 0 6px 20px rgba(22, 24, 35, 0.07);
+  border-color: #e6e9ef;
+}
+
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18px 20px 0;
+}
+
+.card-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.card-sub {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* ---------- Element Plus 微调 ---------- */
+.el-button {
+  font-weight: 500;
+}
+
+.el-button--primary {
+  --el-button-hover-bg-color: #f54a6b;
+  --el-button-hover-border-color: #f54a6b;
+  --el-button-active-bg-color: #cb2344;
+  --el-button-active-border-color: #cb2344;
+}
+
+.el-table {
+  --el-table-border-color: var(--border-color);
+  --el-table-header-bg-color: #fafbfc;
+  --el-table-header-text-color: #6b7280;
+  --el-table-row-hover-bg-color: #fdf3f5;
+  font-size: 13px;
+}
+
+.el-table th.el-table__cell {
+  font-weight: 500;
+}
+
+.el-table__body tr:hover > td.el-table__cell {
+  background-color: #fdf3f5;
+}
+
+.el-dialog {
+  border-radius: 12px;
+}
+
+.el-dialog__header {
+  margin-right: 0;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.el-dialog__title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.el-tag {
+  border-radius: 6px;
+}
+
+.el-pagination {
+  --el-pagination-font-size: 13px;
+}
+
+.el-descriptions__label {
+  color: var(--text-secondary) !important;
+}
+
+/* 细滚动条 */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #d9dde4;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #c3c8d2;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
