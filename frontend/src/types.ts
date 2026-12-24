@@ -2,7 +2,7 @@
 
 export type TargetType = 'video' | 'user' | 'keyword'
 export type TaskMode = 'full' | 'incremental'
-export type TaskStatus = 'pending' | 'running' | 'cooldown' | 'paused' | 'done' | 'failed'
+export type TaskStatus = 'pending' | 'running' | 'cooldown' | 'paused' | 'done' | 'failed' | 'verifying'
 export type ShardStatus = 'pending' | 'running' | 'done' | 'failed'
 export type TaskAction = 'start' | 'pause' | 'resume'
 export type SortType = 'time' | 'digg'
@@ -35,6 +35,7 @@ export interface TaskItem {
   error: string | null
   cooldown_until: string | null
   cooldown_kind: string | null
+  fetch_replies: boolean
   created_at: string
   updated_at: string
   total_shards: number
@@ -56,6 +57,7 @@ export interface TaskCreatePayload {
   target_value: string
   mode: TaskMode
   max_pages: number
+  fetch_replies?: boolean
 }
 
 export interface TaskDeleteResult {
@@ -210,6 +212,13 @@ export interface Account {
 }
 
 export type LoginSessionStatus = 'pending' | 'success' | 'failed' | 'expired' | 'cancelled'
+
+export interface VerifySession {
+  session_id: string
+  account_id: number
+  status: 'verifying' | 'success' | 'timeout' | 'cancelled' | 'failed'
+  message: string
+}
 
 export interface LoginSession {
   session_id: string

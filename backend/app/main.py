@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import inspect, text
 from sqlalchemy.exc import OperationalError
 
 import app.models  # noqa: F401  确保所有模型注册到元数据
@@ -17,11 +18,25 @@ def _create_tables(retries: int = 5, delay: float = 2.0) -> None:
     for attempt in range(1, retries + 1):
         try:
             Base.metadata.create_all(bind=engine)
+            _ensure_columns()
             return
         except OperationalError:
             if attempt == retries:
                 raise
             time.sleep(delay)
+
+
+def _ensure_columns() -> None:
+    """轻量升级旧库：为已存在的表补齐新增字段，避免手动迁移。"""
+    inspector = inspect(engine)
+    columns = {col["name"] for col in inspector.get_columns("tasks")}
+    if "fetch_replies" not in columns:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "ALTER TABLE tasks ADD COLUMN fetch_replies TINYINT(1) NOT NULL DEFAULT 1"
+                )
+            )
 
 
 @asynccontextmanager

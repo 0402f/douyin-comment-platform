@@ -17,7 +17,8 @@ class Settings(BaseSettings):
     task_executor: str = "thread"
 
     crawl_page_size: int = 20
-    crawl_interval_seconds: float = 1.5
+    # 一级评论请求间隔基数（秒）：越小越快，触发风控时会自动进入冷却/验证
+    crawl_interval_seconds: float = 0.8
     crawl_max_retries: int = 3
     # 单条一级评论最多翻多少页回复（每页 20 条）
     crawl_max_reply_pages: int = 200
@@ -31,10 +32,16 @@ class Settings(BaseSettings):
     crawl_slide_cooldown_seconds: int = 600
     crawl_slide_cooldown_max_seconds: int = 1800
     crawl_max_slide_cooldowns: int = 5
-    # 回复接口请求间隔基数（秒）与批量休息：降低回复阶段高频触发风控的概率
-    crawl_reply_interval_seconds: float = 3.0
-    crawl_reply_batch_size: int = 80
-    crawl_reply_rest_seconds: float = 20.0
+    # 回复接口请求间隔基数（秒）与批量休息：适当提速，命中风控会弹窗手动验证
+    crawl_reply_interval_seconds: float = 1.0
+    crawl_reply_batch_size: int = 200
+    crawl_reply_rest_seconds: float = 10.0
+
+    # 命中滑块验证时自动弹出有头浏览器，由用户手动完成验证（需要桌面环境）
+    crawl_verify_enabled: bool = True
+    # 单次手动验证窗口最多等待时长（秒）；超时关闭窗口，可在账号池点击「重新验证」
+    crawl_verify_timeout: int = 180
+    crawl_verify_poll_seconds: float = 1.0
 
     # 签名服务地址，留空表示接口通道不可用，将直接走浏览器通道
     sign_service_url: str = ""

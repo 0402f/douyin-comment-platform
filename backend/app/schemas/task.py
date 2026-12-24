@@ -12,6 +12,8 @@ class TaskCreate(BaseModel):
     mode: str = Field(default="full", pattern="^(full|incremental)$")
     # 0 表示全量爬取：不限制页数，直到接口返回没有更多评论
     max_pages: int = Field(default=20, ge=0, le=20000)
+    # 是否同时采集二级回复（仅一级评论模式可显著提速）
+    fetch_replies: bool = True
 
 
 class ShardOut(BaseModel):
@@ -42,6 +44,7 @@ class TaskOut(BaseModel):
     # 冷却中时的时间点与原因类型（risk=普通风控 / slide=滑块验证）
     cooldown_until: datetime | None = None
     cooldown_kind: str | None = None
+    fetch_replies: bool = True
     created_at: datetime
     updated_at: datetime
     total_shards: int = 0

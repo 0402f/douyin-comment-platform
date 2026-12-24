@@ -1,5 +1,5 @@
 import { http } from './http'
-import type { Account, LoginSession } from '../types'
+import type { Account, LoginSession, VerifySession } from '../types'
 
 export function fetchAccounts() {
   return http.get<Account[]>('/accounts').then((res) => res.data)
@@ -23,4 +23,16 @@ export function fetchQrLogin(sessionId: string) {
 
 export function cancelQrLogin(sessionId: string) {
   return http.delete(`/accounts/qr-login/${sessionId}`)
+}
+
+export function startVerify(accountId: number) {
+  return http.post<VerifySession>(`/accounts/${accountId}/verify`).then((res) => res.data)
+}
+
+export function fetchVerify(sessionId: string) {
+  return http.get<VerifySession>(`/accounts/verify/${sessionId}`).then((res) => res.data)
+}
+
+export function cancelVerify(sessionId: string) {
+  return http.post(`/accounts/verify/${sessionId}/cancel`)
 }

@@ -16,7 +16,8 @@ const statusMeta: Record<
   cooldown: { label: '冷却中', type: 'warning' },
   paused: { label: '已暂停', type: 'warning' },
   done: { label: '已完成', type: 'success' },
-  failed: { label: '失败', type: 'danger' }
+  failed: { label: '失败', type: 'danger' },
+  verifying: { label: '等待验证', type: 'warning' }
 }
 
 const statusOptions: { label: string; value: TaskStatus | '' }[] = [
@@ -26,7 +27,8 @@ const statusOptions: { label: string; value: TaskStatus | '' }[] = [
   { label: '冷却中', value: 'cooldown' },
   { label: '已暂停', value: 'paused' },
   { label: '已完成', value: 'done' },
-  { label: '失败', value: 'failed' }
+  { label: '失败', value: 'failed' },
+  { label: '等待验证', value: 'verifying' }
 ]
 
 const tasks = ref<TaskItem[]>([])
@@ -184,12 +186,14 @@ const form = reactive<{
   target_value: string
   max_pages: number
   full_crawl: boolean
+  fetch_replies: boolean
 }>({
   name: '',
   target_type: 'video',
   target_value: '',
   max_pages: 20,
-  full_crawl: false
+  full_crawl: false,
+  fetch_replies: true
 })
 
 const rules: FormRules = {
@@ -204,6 +208,7 @@ function openDialog() {
   form.target_value = ''
   form.max_pages = 20
   form.full_crawl = false
+  form.fetch_replies = true
   dialogVisible.value = true
   formRef.value?.clearValidate()
 }
@@ -220,7 +225,8 @@ async function submitForm() {
       target_type: form.target_type,
       target_value: form.target_value,
       mode: 'full',
-      max_pages: form.full_crawl ? 0 : form.max_pages
+      max_pages: form.full_crawl ? 0 : form.max_pages,
+      fetch_replies: form.fetch_replies
     })
     ElMessage.success('任务创建成功')
     dialogVisible.value = false
@@ -328,7 +334,7 @@ onBeforeUnmount(() => {
         <el-table-column label="操作" width="200" fixed="right">
           <template #default="{ row }">
             <el-button
-              v-if="row.status === 'running' || row.status === 'cooldown'"
+              v-if="row.status === 'running' || row.status === 'cooldown' || row.status === 'verifying'"
               link
               type="primary"
               :loading="actionLoadingId === row.id"
@@ -403,6 +409,12 @@ onBeforeUnmount(() => {
             placeholder="粘贴抖音作品链接，或直接填写作品 ID"
             maxlength="512"
           />
+        </el-form-item>
+        <el-form-item label="采集内容">
+          <div class="range-field">
+            <el-checkbox v-model="form.fetch_replies">同时采集二级回复</el-checkbox>
+            <span class="form-hint">关闭后只采一级评论，速度提升约 2~3 倍</span>
+          </div>
         </el-form-item>
         <el-form-item label="采集范围">
           <div class="range-field">

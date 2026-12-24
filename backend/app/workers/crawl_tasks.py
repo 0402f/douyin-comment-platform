@@ -19,6 +19,7 @@ from app.models.account import Account
 from app.models.comment import Comment, ReplyJob, TaskComment
 from app.models.task import ShardStatus, Task, TaskShard, TaskStatus
 from app.models.video import Video
+from app.services import verify_service
 from app.workers.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
@@ -44,13 +45,56 @@ def _task_status(db: Session, task_id: int) -> str | None:
     return db.scalar(select(Task.status).where(Task.id == task_id))
 
 
-def _enter_cooldown(db: Session, task_id: int, reason: str, slide: bool = False) -> bool:
-    """命中风控：把任务切到冷却状态，由 run_task 等待冷却结束后自动继续采集。
+def _enter_cooldown(
+    db: Session,
+    task_id: int,
+    reason: str,
+    slide: bool = False,
+    account=None,
+    aweme_id: str | None = None,
+) -> bool:
+    """命中风控：滑块验证优先弹出有头浏览器让用户手动验证；普通风控进入冷却。
 
-    普通风控按 60s 递增冷却；滑块验证（slide=True）需要人工验证或更换网络，
-    使用更长的冷却（默认 10/20/30 分钟递增）避免空转。只有把任务从 running 切到
-    cooldown 的那一次调用生效；连续冷却超过上限（期间没有任何进展）时转为 failed。
+    只有把任务从 running 切到冷却/等待验证的那一次调用生效；连续冷却超过上限
+    （期间没有任何进展）时转为 failed。
     """
+    if slide and settings.crawl_verify_enabled and account is not None:
+        # 只冻结触发验证的账号，其余账号可继续采集；任务挂起等待人工验证
+        account.status = "verifying"
+        account.risk_level += 1
+        result = db.execute(
+            update(Task)
+            .where(Task.id == task_id, Task.status == TaskStatus.RUNNING.value)
+            .values(
+                status=TaskStatus.VERIFYING.value,
+                cooldown_kind="slide",
+                cooldown_until=None,
+                error=f"检测到滑块验证（{reason}），请在弹出的浏览器窗口中手动完成验证，完成后自动继续"[:500],
+            )
+        )
+        db.commit()
+        if not result.rowcount:
+            return False
+        try:
+            verify_service.start_verify_session(account.id, aweme_id)
+        except Exception as exc:
+            logger.exception("任务 %s 启动手动验证窗口失败", task_id)
+            account.status = "frozen"
+            db.execute(
+                update(Task)
+                .where(Task.id == task_id, Task.status == TaskStatus.VERIFYING.value)
+                .values(
+                    status=TaskStatus.COOLDOWN.value,
+                    cooldown_kind="slide",
+                    cooldown_until=datetime.now() + timedelta(seconds=settings.crawl_cooldown_seconds),
+                    error=f"启动手动验证窗口失败：{exc}"[:500],
+                )
+            )
+            db.commit()
+            return True
+        logger.warning("任务 %s 命中滑块验证（%s），已弹出验证窗口", task_id, reason)
+        return True
+
     result = db.execute(
         update(Task)
         .where(Task.id == task_id, Task.status == TaskStatus.RUNNING.value)
@@ -141,6 +185,16 @@ def _wait_cooldown(db: Session, task_id: int) -> bool:
     return bool(result.rowcount)
 
 
+def _wait_verifying(db: Session, task_id: int) -> bool:
+    """等待手动验证完成：verify_service 验证通过后会把任务切回 running。"""
+    while True:
+        db.rollback()
+        task = db.get(Task, task_id)
+        if task is None or task.status != TaskStatus.VERIFYING.value:
+            return task is not None and task.status == TaskStatus.RUNNING.value
+        time.sleep(1.5)
+
+
 def _reset_cooldown_progress(db: Session, task_id: int) -> None:
     """采集有进展时清零连续冷却计数，避免偶发风控累计到上限。"""
     db.execute(
@@ -173,10 +227,29 @@ def run_task(self, task_id: int) -> None:
                 task = db.get(Task, task_id)
                 if task is None or task.status != TaskStatus.RUNNING.value:
                     return
+            elif task.status == TaskStatus.VERIFYING.value:
+                # 等待用户在弹出浏览器里完成滑块验证
+                if not _wait_verifying(db, task_id):
+                    return
+                db.expire_all()
+                task = db.get(Task, task_id)
+                if task is None or task.status != TaskStatus.RUNNING.value:
+                    return
             elif task.status != TaskStatus.RUNNING.value:
                 return
 
             accounts = pool.pick_accounts(db, limit=settings.max_concurrent_accounts)
+            if not accounts and not settings.crawl_mock:
+                paused = db.execute(
+                    update(Task)
+                    .where(Task.id == task_id, Task.status == TaskStatus.RUNNING.value)
+                    .values(
+                        status=TaskStatus.PAUSED.value,
+                        error="账号池没有可用账号（均已冻结或等待验证），请在账号池完成验证或扫码登录后恢复任务",
+                    )
+                )
+                db.commit()
+                return
             if len(accounts) >= 2:
                 _run_parallel(db, task, accounts)
             else:
@@ -200,7 +273,8 @@ def run_task(self, task_id: int) -> None:
                         if _task_status(db, task_id) != TaskStatus.RUNNING.value:
                             break
                     else:
-                        _run_reply_jobs(db, task, client)
+                        if task.fetch_replies:
+                            _run_reply_jobs(db, task, client, account)
                 finally:
                     client.close()
                     client = None
@@ -210,8 +284,8 @@ def run_task(self, task_id: int) -> None:
             status = _task_status(db, task_id)
             if status is None:
                 return
-            if status == TaskStatus.COOLDOWN.value:
-                # 命中风控进入冷却：回到循环顶部等待冷却结束后自动继续
+            if status in (TaskStatus.COOLDOWN.value, TaskStatus.VERIFYING.value):
+                # 命中风控/等待手动验证：回到循环顶部等待结束后自动继续
                 continue
             _finish_task(db, task)
             return
@@ -230,6 +304,7 @@ def _run_shard(
 ) -> None:
     shard.status = ShardStatus.RUNNING.value
     shard.started_at = datetime.now()
+    shard.error = None
     db.commit()
 
     try:
@@ -266,7 +341,7 @@ def _run_shard(
             if not via_browser and isinstance(raw_total, int) and raw_total > 0:
                 shard.total_comments = raw_total
 
-            new_count = _upsert_comments(db, rows, task.id)
+            new_count = _upsert_comments(db, rows, task.id, fetch_replies=task.fetch_replies)
 
             reply_rows: list[dict] = []
             if via_browser:
@@ -279,7 +354,7 @@ def _run_shard(
                     if reply is not None:
                         reply_rows.append(reply)
                 if reply_rows:
-                    _upsert_comments(db, reply_rows, task.id)
+                    _upsert_comments(db, reply_rows, task.id, fetch_replies=False)
 
             if via_browser:
                 # 浏览器通道的进度已由回调实时写入，这里只校正最终值
@@ -314,11 +389,18 @@ def _run_shard(
         db.commit()
         _refresh_video(db, shard.aweme_id)
     except (RiskControlError, BrowserChannelError, SignatureError) as exc:
-        # 命中风控：分片退回待采集（cursor 断点保留），任务进入冷却后自动继续
+        # 命中风控：分片退回待采集（cursor 断点保留），任务进入冷却/等待验证后自动继续
         db.rollback()
         shard.status = ShardStatus.PENDING.value
         db.commit()
-        _enter_cooldown(db, task.id, str(exc), slide=isinstance(exc, SlideVerifyError))
+        _enter_cooldown(
+            db,
+            task.id,
+            str(exc),
+            slide=isinstance(exc, SlideVerifyError),
+            account=account,
+            aweme_id=shard.aweme_id,
+        )
     except Exception as exc:
         shard.status = ShardStatus.FAILED.value
         shard.retry_count += 1
@@ -362,58 +444,156 @@ def _run_parallel(db: Session, task: Task, accounts: list[Account]) -> None:
         _run_shard_parallel(db, task, shard, accounts)
         if _task_status(db, task.id) != TaskStatus.RUNNING.value:
             return
-    _run_reply_jobs_parallel(db, task, accounts)
+    if task.fetch_replies:
+        _run_reply_jobs_parallel(db, task, accounts)
+
+
+def _new_client(db: Session, account: Account) -> DouyinClient:
+    return DouyinClient(
+        cookie=account.cookie,
+        storage_state=account.storage_state,
+        proxy=pool.pick_proxy(db),
+    )
+
+
+def _handle_verify(account: Account, aweme_id: str | None, db: Session) -> bool:
+    """账号命中滑块验证：弹出有头浏览器等待用户完成，成功后刷新 account 登录态。"""
+    db.rollback()
+    acc = db.get(Account, account.id)
+    if acc is None:
+        return False
+    acc.status = "verifying"
+    acc.risk_level = (acc.risk_level or 0) + 1
+    db.commit()
+    try:
+        verify_service.start_verify_session(acc.id, aweme_id)
+    except Exception:
+        logger.exception("账号 %s 启动验证窗口失败", account.id)
+        acc.status = "frozen"
+        db.commit()
+        return False
+
+    deadline = time.time() + max(30, settings.crawl_verify_timeout) + 30
+    while time.time() < deadline:
+        db.rollback()
+        acc = db.get(Account, account.id)
+        if acc is None:
+            return False
+        if acc.status == "active":
+            account.cookie = acc.cookie
+            account.storage_state = acc.storage_state
+            return True
+        session = verify_service.get_account_verify_session(account.id)
+        if session is None or session.status in ("timeout", "cancelled", "failed"):
+            break
+        time.sleep(1.5)
+    db.rollback()
+    acc = db.get(Account, account.id)
+    if acc is not None and acc.status == "verifying":
+        # 验证未完成：冻结该账号，避免后续请求反复触发
+        acc.status = "frozen"
+        db.commit()
+    return False
 
 
 def _run_shard_parallel(
     db: Session, task: Task, shard: TaskShard, accounts: list[Account]
 ) -> None:
+    """多账号动态分页并发：账号共享页队列，限速与风控按账号独立生效。"""
     shard.status = ShardStatus.RUNNING.value
     shard.started_at = datetime.now()
+    shard.error = None
     db.commit()
 
     task_id = task.id
     max_pages = task.max_pages
-    workers = len(accounts)
-    progress = {"fetched": 0, "pages": 0, "total": 0}
+    fetch_replies = task.fetch_replies
+    aweme_id = shard.aweme_id
+    page_size = settings.crawl_page_size
+    # 从断点续采，避免冷却/暂停恢复后从第一页重来
+    start_page = max(0, shard.cursor // page_size) if shard.cursor else 0
+
+    state = {"next_page": start_page, "fetched": shard.fetched or 0, "total": shard.total_comments or 0, "end": False}
+    taken: set[int] = set()
+    completed: set[int] = set()
     lock = threading.Lock()
-    errors: list[Exception] = []
+    errors: list[tuple[Exception, Account]] = []
+
+    def take_page() -> int | None:
+        with lock:
+            if state["end"]:
+                return None
+            page = state["next_page"]
+            if max_pages > 0 and page >= max_pages:
+                return None
+            state["next_page"] = page + 1
+            taken.add(page)
+            return page
+
+    def next_contiguous() -> int:
+        with lock:
+            page = start_page
+            while page in completed:
+                page += 1
+            return page
+
+    def snapshot() -> tuple[int, int, int]:
+        with lock:
+            return next_contiguous(), state["fetched"], state["total"]
 
     def worker(index: int, account: Account) -> None:
         thread_db = SessionLocal()
         client: DouyinClient | None = None
         try:
-            client = DouyinClient(
-                cookie=account.cookie,
-                storage_state=account.storage_state,
-                proxy=pool.pick_proxy(thread_db),
-            )
-            page_index = index
+            client = _new_client(thread_db, account)
             while True:
                 if _task_status(thread_db, task_id) != TaskStatus.RUNNING.value:
                     return
-                if max_pages > 0 and page_index >= max_pages:
+                page_index = take_page()
+                if page_index is None:
                     return
-                cursor = page_index * settings.crawl_page_size
-                raw = client.fetch_comments(shard.aweme_id, cursor, settings.crawl_page_size)
-                rows, has_more, _ = parse_comment_page(raw, shard.aweme_id)
+                cursor = page_index * page_size
+                # 命中滑块验证时可用同一账号继续：先手动验证再重试当前页
+                while True:
+                    try:
+                        raw = client.fetch_comments(aweme_id, cursor, page_size)
+                        break
+                    except SlideVerifyError as exc:
+                        if settings.crawl_verify_enabled and _handle_verify(
+                            account, aweme_id, thread_db
+                        ):
+                            client.close()
+                            client = _new_client(thread_db, account)
+                            continue
+                        with lock:
+                            errors.append((exc, account))
+                        return
+                    except (RiskControlError, BrowserChannelError, SignatureError) as exc:
+                        with lock:
+                            errors.append((exc, account))
+                        return
+                rows, has_more, _ = parse_comment_page(raw, aweme_id)
                 if not rows:
+                    with lock:
+                        completed.add(page_index)
+                        state["end"] = True
                     return
-                _upsert_comments(thread_db, rows, task_id)
+                _upsert_comments(thread_db, rows, task_id, fetch_replies=fetch_replies)
                 _reset_cooldown_progress(thread_db, task_id)
                 thread_db.commit()
                 raw_total = raw.get("total")
                 with lock:
-                    progress["fetched"] += len(rows)
-                    progress["pages"] = max(progress["pages"], page_index + 1)
-                    if isinstance(raw_total, int) and raw_total > progress["total"]:
-                        progress["total"] = raw_total
+                    completed.add(page_index)
+                    state["fetched"] += len(rows)
+                    if isinstance(raw_total, int) and raw_total > state["total"]:
+                        state["total"] = raw_total
+                    if not has_more:
+                        state["end"] = True
                 if not has_more:
                     return
-                page_index += workers
         except Exception as exc:
             with lock:
-                errors.append(exc)
+                errors.append((exc, account))
         finally:
             if client is not None:
                 client.close()
@@ -432,13 +612,10 @@ def _run_shard_parallel(
 
     while any(thread.is_alive() for thread in threads):
         time.sleep(1.0)
-        with lock:
-            fetched = progress["fetched"]
-            pages = progress["pages"]
-            total = progress["total"]
+        pages, fetched, total = snapshot()
         shard.fetched = fetched
         shard.page_no = pages
-        shard.cursor = pages * settings.crawl_page_size
+        shard.cursor = pages * page_size
         if total:
             shard.total_comments = total
         db.commit()
@@ -446,50 +623,62 @@ def _run_shard_parallel(
     for thread in threads:
         thread.join()
 
-    with lock:
-        fetched = progress["fetched"]
-        pages = progress["pages"]
-        total = progress["total"]
+    pages, fetched, total = snapshot()
     shard.fetched = fetched
     shard.page_no = pages
-    shard.cursor = pages * settings.crawl_page_size
+    shard.cursor = pages * page_size
     if total:
         shard.total_comments = total
 
     current_status = _task_status(db, task_id)
     if current_status is None:
         return
-
-    if errors:
-        risk_error = next(
-            (
-                err
-                for err in errors
-                if isinstance(err, (RiskControlError, BrowserChannelError, SignatureError))
-            ),
-            None,
-        )
-        if risk_error is not None:
-            # 命中风控：分片退回待采集，任务进入冷却后自动重试
-            shard.status = ShardStatus.PENDING.value
-            db.commit()
-            _enter_cooldown(
-                db, task_id, str(risk_error), slide=isinstance(risk_error, SlideVerifyError)
-            )
-            return
-        shard.status = ShardStatus.FAILED.value
-        shard.retry_count += 1
-        shard.error = str(errors[0])[:500]
-        db.commit()
-        raise errors[0]
-
     if current_status != TaskStatus.RUNNING.value:
         # 暂停 / 冷却 / 删除：保留断点，等恢复后继续
         shard.status = ShardStatus.PENDING.value
         db.commit()
         return
 
-    if max_pages > 0 and pages >= max_pages:
+    with lock:
+        lost = sorted(taken - completed)
+        end_reached = state["end"]
+    reached_limit = max_pages > 0 and state["next_page"] >= max_pages
+
+    if lost:
+        # 丢失页（账号失败时正在请求的页）回退到最小丢失页，保证不漏采
+        resume_page = lost[0]
+        shard.page_no = resume_page
+        shard.cursor = resume_page * page_size
+        db.commit()
+
+    if errors and (lost or not (end_reached or reached_limit)):
+        risk_error = next(
+            (
+                err
+                for err, _ in errors
+                if isinstance(err, (RiskControlError, BrowserChannelError, SignatureError))
+            ),
+            None,
+        )
+        if risk_error is not None:
+            shard.status = ShardStatus.PENDING.value
+            db.commit()
+            _enter_cooldown(db, task_id, str(risk_error), slide=False)
+            return
+        shard.status = ShardStatus.FAILED.value
+        shard.retry_count += 1
+        shard.error = str(errors[0][0])[:500]
+        db.commit()
+        raise errors[0][0]
+
+    if lost:
+        # 所有账号正常但存在丢失页：进入冷却后仅重采丢失页
+        shard.status = ShardStatus.PENDING.value
+        db.commit()
+        _enter_cooldown(db, task_id, "部分分页请求失败，冷却后从断点续采")
+        return
+
+    if reached_limit and not end_reached:
         shard.error = "已达到最大页数上限，可能还有更多评论，可调大最大页数重新采集"
 
     shard.status = ShardStatus.DONE.value
@@ -499,6 +688,7 @@ def _run_shard_parallel(
 
 
 def _run_reply_jobs_parallel(db: Session, task: Task, accounts: list[Account]) -> None:
+    """多账号动态领取回复任务，账号命中滑块时弹窗手动验证后重试当前任务。"""
     jobs = db.scalars(
         select(ReplyJob)
         .where(
@@ -516,16 +706,96 @@ def _run_reply_jobs_parallel(db: Session, task: Task, accounts: list[Account]) -
     ).all()
     if not jobs:
         return
+    # 上次进程异常退出可能遗留 running 状态，统一重置为 pending
+    db.execute(
+        update(ReplyJob)
+        .where(ReplyJob.task_id == task.id, ReplyJob.status == "running")
+        .values(status="pending")
+    )
+    db.commit()
     job_ids = [job.id for job in jobs]
-    workers = len(accounts)
+    task_id = task.id
+    state = {"index": 0}
+    lock = threading.Lock()
+    errors: list[tuple[Exception, Account]] = []
+
+    def take_job() -> int | None:
+        with lock:
+            if state["index"] >= len(job_ids):
+                return None
+            job_id = job_ids[state["index"]]
+            state["index"] += 1
+            return job_id
+
+    def worker(account: Account) -> None:
+        thread_db = SessionLocal()
+        client: DouyinClient | None = None
+        try:
+            client = _new_client(thread_db, account)
+            consecutive_failures = 0
+            processed_since_rest = 0
+            while True:
+                if _task_status(thread_db, task_id) != TaskStatus.RUNNING.value:
+                    return
+                job_id = take_job()
+                if job_id is None:
+                    return
+                task_row = thread_db.get(Task, task_id)
+                job = thread_db.get(ReplyJob, job_id)
+                if task_row is None:
+                    return
+                if job is None:
+                    continue
+                while True:
+                    try:
+                        _run_reply_job(thread_db, task_row, job, client)
+                        break
+                    except SlideVerifyError as exc:
+                        if settings.crawl_verify_enabled and _handle_verify(
+                            account, job.aweme_id, thread_db
+                        ):
+                            client.close()
+                            client = _new_client(thread_db, account)
+                            continue
+                        with lock:
+                            errors.append((exc, account))
+                        return
+                    except (RiskControlError, SignatureError) as exc:
+                        with lock:
+                            errors.append((exc, account))
+                        return
+                if job.status == "failed":
+                    consecutive_failures += 1
+                    if consecutive_failures >= 3:
+                        # 连续失败多半也是风控前兆：进入冷却后自动重试，而不是直接结束任务
+                        _enter_cooldown(thread_db, task_id, "连续回复抓取失败，疑似风控")
+                        return
+                else:
+                    consecutive_failures = 0
+                # 每连续处理一批回复任务就休息一会儿，降低高频请求触发风控的概率
+                processed_since_rest += 1
+                if processed_since_rest >= settings.crawl_reply_batch_size:
+                    processed_since_rest = 0
+                    rest = settings.crawl_reply_rest_seconds + random.uniform(0, 5)
+                    logger.info(
+                        "回复抓取已连续处理 %s 条，休息 %.1f 秒",
+                        settings.crawl_reply_batch_size,
+                        rest,
+                    )
+                    time.sleep(rest)
+        except Exception as exc:
+            with lock:
+                errors.append((exc, account))
+        finally:
+            if client is not None:
+                client.close()
+            thread_db.close()
+
     threads = []
     for index, account in enumerate(accounts):
-        ids = job_ids[index::workers]
-        if not ids:
-            continue
         thread = threading.Thread(
-            target=_reply_worker,
-            args=(task.id, ids, account),
+            target=worker,
+            args=(account,),
             name=f"crawl-reply-{index}",
             daemon=True,
         )
@@ -534,55 +804,25 @@ def _run_reply_jobs_parallel(db: Session, task: Task, accounts: list[Account]) -
     for thread in threads:
         thread.join()
 
-
-def _reply_worker(task_id: int, job_ids: list[int], account: Account) -> None:
-    db = SessionLocal()
-    client: DouyinClient | None = None
-    try:
-        client = DouyinClient(
-            cookie=account.cookie,
-            storage_state=account.storage_state,
-            proxy=pool.pick_proxy(db),
-        )
-        consecutive_failures = 0
-        processed_since_rest = 0
-        for job_id in job_ids:
-            if _task_status(db, task_id) != TaskStatus.RUNNING.value:
-                return
-            task = db.get(Task, task_id)
-            if task is None:
-                return
-            job = db.get(ReplyJob, job_id)
-            if job is None:
-                continue
-            try:
-                _run_reply_job(db, task, job, client)
-            except (RiskControlError, SignatureError) as exc:
-                # 命中风控：整个任务进入冷却，冷却结束后自动继续
-                _enter_cooldown(db, task_id, str(exc), slide=isinstance(exc, SlideVerifyError))
-                return
-            if job.status == "failed":
-                consecutive_failures += 1
-                if consecutive_failures >= 3:
-                    # 连续失败多半也是风控前兆：进入冷却后自动重试，而不是直接结束任务
-                    _enter_cooldown(db, task_id, "连续回复抓取失败，疑似风控")
-                    return
-            else:
-                consecutive_failures = 0
-            # 每连续处理一批回复任务就休息一会儿，降低高频请求触发风控的概率
-            processed_since_rest += 1
-            if processed_since_rest >= settings.crawl_reply_batch_size:
-                processed_since_rest = 0
-                rest = settings.crawl_reply_rest_seconds + random.uniform(0, 5)
-                logger.info("回复抓取已连续处理 %s 条，休息 %.1f 秒", settings.crawl_reply_batch_size, rest)
-                time.sleep(rest)
-    finally:
-        if client is not None:
-            client.close()
-        db.close()
+    if not errors:
+        return
+    if _task_status(db, task_id) != TaskStatus.RUNNING.value:
+        return
+    risk_error = next(
+        (
+            err
+            for err, _ in errors
+            if isinstance(err, (RiskControlError, SignatureError))
+        ),
+        None,
+    )
+    if risk_error is not None:
+        _enter_cooldown(db, task_id, str(risk_error), slide=False)
+        return
+    raise errors[0][0]
 
 
-def _run_reply_jobs(db: Session, task: Task, client: DouyinClient) -> None:
+def _run_reply_jobs(db: Session, task: Task, client: DouyinClient, account=None) -> None:
     """逐条处理二级回复任务，cursor 支持断点续采。"""
     jobs = db.scalars(
         select(ReplyJob)
@@ -599,6 +839,15 @@ def _run_reply_jobs(db: Session, task: Task, client: DouyinClient) -> None:
         .order_by(ReplyJob.id)
     ).all()
 
+    db.execute(
+        update(ReplyJob)
+        .where(ReplyJob.task_id == task.id, ReplyJob.status == "running")
+        .values(status="pending")
+    )
+    db.commit()
+    for job in jobs:
+        if job.status == "running":
+            job.status = "pending"
     consecutive_failures = 0
     processed_since_rest = 0
     for job in jobs:
@@ -607,7 +856,14 @@ def _run_reply_jobs(db: Session, task: Task, client: DouyinClient) -> None:
         try:
             _run_reply_job(db, task, job, client)
         except (RiskControlError, SignatureError) as exc:
-            _enter_cooldown(db, task.id, str(exc), slide=isinstance(exc, SlideVerifyError))
+            _enter_cooldown(
+                db,
+                task.id,
+                str(exc),
+                slide=isinstance(exc, SlideVerifyError),
+                account=account,
+                aweme_id=job.aweme_id,
+            )
             return
         if job.status == "failed":
             consecutive_failures += 1
@@ -671,7 +927,9 @@ def _run_reply_job(db: Session, task: Task, job: ReplyJob, client: DouyinClient)
         db.commit()
 
 
-def _upsert_comments(db: Session, rows: list[dict], task_id: int) -> int:
+def _upsert_comments(
+    db: Session, rows: list[dict], task_id: int, fetch_replies: bool = True
+) -> int:
     """按 comment_id 幂等写入评论，建立任务关联并为带回复的一级评论创建回复任务。
 
     返回本次新增的评论数（用于增量模式判断）。
@@ -715,19 +973,23 @@ def _upsert_comments(db: Session, rows: list[dict], task_id: int) -> int:
     link_stmt = link_stmt.on_duplicate_key_update(comment_id=link_stmt.inserted.comment_id)
     db.execute(link_stmt)
 
-    reply_parents = [
-        {
-            "task_id": task_id,
-            "aweme_id": row["aweme_id"],
-            "parent_comment_id": row["comment_id"],
-            "cursor": 0,
-            "fetched": 0,
-            "status": "pending",
-            "attempts": 0,
-        }
-        for row in rows
-        if row.get("parent_id") is None and (row.get("reply_count") or 0) > 0
-    ]
+    reply_parents = (
+        [
+            {
+                "task_id": task_id,
+                "aweme_id": row["aweme_id"],
+                "parent_comment_id": row["comment_id"],
+                "cursor": 0,
+                "fetched": 0,
+                "status": "pending",
+                "attempts": 0,
+            }
+            for row in rows
+            if row.get("parent_id") is None and (row.get("reply_count") or 0) > 0
+        ]
+        if fetch_replies
+        else []
+    )
     if reply_parents:
         job_stmt = mysql_insert(ReplyJob).values(reply_parents)
         job_stmt = job_stmt.on_duplicate_key_update(

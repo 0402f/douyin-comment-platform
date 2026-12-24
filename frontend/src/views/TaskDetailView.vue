@@ -63,7 +63,8 @@ const statusMeta: Record<
   cooldown: { label: '冷却中', type: 'warning' },
   paused: { label: '已暂停', type: 'warning' },
   done: { label: '已完成', type: 'success' },
-  failed: { label: '失败', type: 'danger' }
+  failed: { label: '失败', type: 'danger' },
+  verifying: { label: '等待验证', type: 'warning' }
 }
 
 const shardStatusMeta: Record<ShardStatus, { label: string; type: 'info' | 'primary' | 'success' | 'danger' }> = {
@@ -123,7 +124,7 @@ let pollTimer: number | undefined
 function syncTimer() {
   // 冷却中也要轮询，冷却结束自动恢复后界面能及时刷新
   const shouldPoll =
-    detail.value?.status === 'running' || detail.value?.status === 'cooldown'
+    detail.value?.status === 'running' || detail.value?.status === 'cooldown' || detail.value?.status === 'verifying'
   if (shouldPoll && pollTimer === undefined) {
     pollTimer = window.setInterval(() => {
       loadDetail(true)
@@ -407,7 +408,10 @@ onBeforeUnmount(() => {
           <span v-if="detail.status === 'running'" class="pulse-dot"></span>
           {{ statusMeta[detail.status].label }}
         </el-tag>
-        <span v-if="detail?.status === 'cooldown'" class="cooldown-tip">
+        <span v-if="detail?.status === 'verifying'" class="cooldown-tip">
+          已弹出浏览器窗口，请手动完成滑块验证，完成后自动继续采集
+        </span>
+        <span v-else-if="detail?.status === 'cooldown'" class="cooldown-tip">
           {{ detail.cooldown_kind === 'slide' ? '需完成滑块验证' : '命中风控' }}，{{
             detail.cooldown_until ? `${formatClock(detail.cooldown_until)} 后` : ''
           }}自动继续采集
@@ -424,7 +428,7 @@ onBeforeUnmount(() => {
           删除任务
         </el-button>
         <el-button
-          v-if="detail.status === 'running' || detail.status === 'cooldown'"
+          v-if="detail.status === 'running' || detail.status === 'cooldown' || detail.status === 'verifying'"
           :loading="actionLoading"
           @click="handleAction('pause')"
         >
@@ -580,6 +584,9 @@ onBeforeUnmount(() => {
             </el-descriptions-item>
             <el-descriptions-item label="采集范围">
               <span class="num">{{ detail.max_pages > 0 ? `最多 ${detail.max_pages} 页` : '全量爬取' }}</span>
+            </el-descriptions-item>
+            <el-descriptions-item label="采集内容">
+              {{ detail.fetch_replies ? '一级评论 + 二级回复' : '仅一级评论' }}
             </el-descriptions-item>
             <el-descriptions-item label="评论数">
               <span class="num">{{ detail.comment_count }}</span>

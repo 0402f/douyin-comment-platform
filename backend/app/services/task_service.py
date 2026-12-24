@@ -74,6 +74,7 @@ def create_task(db: Session, payload: TaskCreate) -> Task:
         target_value=payload.target_value,
         mode=payload.mode,
         max_pages=payload.max_pages,
+        fetch_replies=payload.fetch_replies,
         status=TaskStatus.PENDING.value,
     )
     db.add(task)
@@ -128,8 +129,12 @@ def start_task(db: Session, task: Task) -> Task:
 
 
 def pause_task(db: Session, task: Task) -> Task:
-    if task.status not in (TaskStatus.RUNNING.value, TaskStatus.COOLDOWN.value):
-        raise TaskError("只有运行中或冷却中的任务可以暂停")
+    if task.status not in (
+        TaskStatus.RUNNING.value,
+        TaskStatus.COOLDOWN.value,
+        TaskStatus.VERIFYING.value,
+    ):
+        raise TaskError("只有运行中、冷却中或等待验证的任务可以暂停")
     task.status = TaskStatus.PAUSED.value
     task.cooldown_until = None
     task.cooldown_kind = None

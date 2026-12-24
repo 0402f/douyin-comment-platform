@@ -1,7 +1,7 @@
 import enum
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -17,6 +17,7 @@ class TaskStatus(str, enum.Enum):
     PAUSED = "paused"
     DONE = "done"
     FAILED = "failed"
+    VERIFYING = "verifying"
 
 
 class TargetType(str, enum.Enum):
@@ -48,6 +49,8 @@ class Task(TimestampMixin, Base):
     cooldown_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     cooldown_count: Mapped[int] = mapped_column(Integer, default=0)
     cooldown_kind: Mapped[str | None] = mapped_column(String(16), default=None)
+    # 是否采集二级回复；关闭后只采一级评论，速度提升数倍
+    fetch_replies: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
 
     shards: Mapped[list["TaskShard"]] = relationship(
         back_populates="task", cascade="all, delete-orphan", order_by="TaskShard.id"

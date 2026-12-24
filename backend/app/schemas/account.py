@@ -21,3 +21,10 @@ class LoginSessionOut(BaseModel):
     qr_image: str | None = None
     account_id: int | None = None
     expires_in: int
+
+
+class VerifySessionOut(BaseModel):
+    session_id: str
+    account_id: int
+    status: str
+    message: str

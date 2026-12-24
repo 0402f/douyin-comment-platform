@@ -7,9 +7,11 @@ import {
   enableAccount,
   fetchAccounts,
   fetchQrLogin,
-  startQrLogin
+  fetchVerify,
+  startQrLogin,
+  startVerify
 } from '../api/accounts'
-import type { Account, LoginSession } from '../types'
+import type { Account, LoginSession, VerifySession } from '../types'
 
 const accounts = ref<Account[]>([])
 const loading = ref(false)
@@ -17,6 +19,45 @@ const loading = ref(false)
 const qrVisible = ref(false)
 const session = ref<LoginSession | null>(null)
 let pollTimer: number | undefined
+
+const verifySession = ref<VerifySession | null>(null)
+let verifyPollTimer: number | undefined
+
+function stopVerifyPolling() {
+  if (verifyPollTimer !== undefined) {
+    window.clearInterval(verifyPollTimer)
+    verifyPollTimer = undefined
+  }
+}
+
+async function handleVerify(row: Account) {
+  try {
+    const data = await startVerify(row.id)
+    verifySession.value = data
+    ElMessage.info('已弹出浏览器窗口，请完成滑块/安全验证')
+    stopVerifyPolling()
+    verifyPollTimer = window.setInterval(async () => {
+      if (!verifySession.value) return
+      try {
+        const status = await fetchVerify(verifySession.value.session_id)
+        verifySession.value = status
+        if (status.status !== 'verifying') {
+          stopVerifyPolling()
+          if (status.status === 'success') {
+            ElMessage.success(status.message)
+            await loadAccounts()
+          } else {
+            ElMessage.warning(status.message)
+          }
+        }
+      } catch {
+        stopVerifyPolling()
+      }
+    }, 2000)
+  } catch {
+    // 错误提示由 axios 拦截器统一处理
+  }
+}
 
 async function loadAccounts() {
   loading.value = true
@@ -142,7 +183,10 @@ function formatTime(value: string | null) {
 }
 
 onMounted(loadAccounts)
-onBeforeUnmount(stopPolling)
+onBeforeUnmount(() => {
+  stopPolling()
+  stopVerifyPolling()
+})
 </script>
 
 <template>
@@ -182,9 +226,15 @@ onBeforeUnmount(stopPolling)
         </el-table-column>
         <el-table-column label="状态" width="100">
           <template #default="{ row }">
-            <el-tag :type="row.status === 'active' ? 'success' : 'danger'" effect="light">
-              <span class="status-dot" :class="row.status === 'active' ? 'ok' : 'bad'"></span>
-              {{ row.status === 'active' ? '可用' : '已冻结' }}
+            <el-tag
+              :type="row.status === 'active' ? 'success' : row.status === 'verifying' ? 'warning' : 'danger'"
+              effect="light"
+            >
+              <span
+                class="status-dot"
+                :class="row.status === 'active' ? 'ok' : row.status === 'verifying' ? 'warn' : 'bad'"
+              ></span>
+              {{ row.status === 'active' ? '可用' : row.status === 'verifying' ? '等待验证' : '已冻结' }}
             </el-tag>
           </template>
         </el-table-column>
@@ -209,10 +259,18 @@ onBeforeUnmount(stopPolling)
         <el-table-column label="添加时间" width="160">
           <template #default="{ row }"><span class="time num">{{ formatTime(row.created_at) }}</span></template>
         </el-table-column>
-        <el-table-column label="操作" width="130" fixed="right">
+        <el-table-column label="操作" width="170" fixed="right">
           <template #default="{ row }">
             <el-button
               v-if="row.status !== 'active'"
+              type="warning"
+              link
+              @click="handleVerify(row)"
+            >
+              去验证
+            </el-button>
+            <el-button
+              v-if="row.status === 'frozen'"
               type="success"
               link
               @click="handleEnable(row)"
@@ -357,6 +415,11 @@ onBeforeUnmount(stopPolling)
 
 .status-dot.bad {
   background: #f04438;
+}
+
+.status-dot.warn {
+  background: #f79009;
+  box-shadow: 0 0 6px rgba(247, 144, 9, 0.55);
 }
 
 .risk {
