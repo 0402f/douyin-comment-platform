@@ -42,9 +42,16 @@ class RiskControlError(BrowserChannelError):
     """页面出现安全验证或风控拦截。"""
 
 
-def launch_browser(playwright, headless: bool | None = None):
-    """优先复用系统 Chrome，没有则退回 Playwright 自带 Chromium。"""
+def launch_browser(playwright, headless: bool | None = None, interactive: bool = False):
+    """启动浏览器。
+
+    默认优先复用系统 Chrome；interactive=True（手动滑块验证/登录等需要用户
+    操作的窗口）必须用 Playwright 自带 Chromium：部分系统 Chrome 版本里
+    跨域验证 iframe 收不到鼠标事件，滑块拖不动。
+    """
     is_headless = settings.browser_headless if headless is None else headless
+    if interactive:
+        return playwright.chromium.launch(headless=is_headless, args=_LAUNCH_ARGS)
     try:
         return playwright.chromium.launch(
             channel="chrome", headless=is_headless, args=_LAUNCH_ARGS

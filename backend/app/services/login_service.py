@@ -141,7 +141,9 @@ def _run_login(session: LoginSession) -> None:
     logger.info("session %s start", sid)
     try:
         with sync_playwright() as playwright:
-            browser = launch_browser(playwright, headless=settings.login_browser_headless)
+            browser = launch_browser(
+                playwright, headless=settings.login_browser_headless, interactive=True
+            )
             context = new_browser_context(browser)
             page = context.new_page()
             try:

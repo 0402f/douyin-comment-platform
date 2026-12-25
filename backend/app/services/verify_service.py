@@ -275,7 +275,7 @@ def _run_verify(session: VerifySession, cookie: str, storage_state: str | None) 
     deadline = started + max(30, settings.crawl_verify_timeout)
     try:
         with sync_playwright() as playwright:
-            browser = launch_browser(playwright, headless=False)
+            browser = launch_browser(playwright, headless=False, interactive=True)
             context = new_browser_context(browser, cookie=cookie, storage_state=storage_state)
             page = context.new_page()
             try:
