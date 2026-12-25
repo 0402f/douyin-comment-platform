@@ -28,6 +28,8 @@ logger = logging.getLogger(__name__)
 # 进程内线程执行时，同一任务只允许一个采集线程在跑，避免重复领取同一任务
 _runner_lock = threading.Lock()
 _active_runners: set[int] = set()
+# 运行中的任务被重新投递（如暂停后立刻恢复）时记下来，等旧线程退出后自动再启动一轮
+_pending_redispatch: set[int] = set()
 
 
 def dispatch_task(task_id: int) -> None:
@@ -38,7 +40,8 @@ def dispatch_task(task_id: int) -> None:
 
     with _runner_lock:
         if task_id in _active_runners:
-            logger.warning("任务 %s 已有采集线程在运行，忽略重复投递", task_id)
+            _pending_redispatch.add(task_id)
+            logger.info("任务 %s 已有采集线程在运行，已登记退出后重新投递", task_id)
             return
         _active_runners.add(task_id)
 
@@ -50,6 +53,10 @@ def dispatch_task(task_id: int) -> None:
         finally:
             with _runner_lock:
                 _active_runners.discard(task_id)
+                redispatch = task_id in _pending_redispatch
+                _pending_redispatch.discard(task_id)
+            if redispatch:
+                dispatch_task(task_id)
 
     threading.Thread(target=_target, name=f"crawl-task-{task_id}", daemon=True).start()
 
@@ -230,6 +237,7 @@ def run_task(self, task_id: int) -> None:
     """任务入口：多账号并发提速，否则单账号串行；命中风控自动冷却后继续采集。"""
     db = SessionLocal()
     client: DouyinClient | None = None
+    last_pending_replies: int | None = None
     try:
         while True:
             db.expire_all()
@@ -303,6 +311,12 @@ def run_task(self, task_id: int) -> None:
                 return
             if status in (TaskStatus.COOLDOWN.value, TaskStatus.VERIFYING.value):
                 # 命中风控/等待手动验证：回到循环顶部等待结束后自动继续
+                continue
+            # 一轮采集结束时仍处于运行态且还有待抓回复（如刚暂停又立刻恢复，
+            # 线程提前返回导致残留 pending 任务）：继续跑下一轮，而不是把任务标成失败
+            pending = _pending_reply_count(db, task_id)
+            if status == TaskStatus.RUNNING.value and pending and pending != last_pending_replies:
+                last_pending_replies = pending
                 continue
             _finish_task(db, task)
             return
@@ -1036,6 +1050,20 @@ def _refresh_video(db: Session, aweme_id: str) -> None:
     else:
         video.comment_count = total
     db.commit()
+
+
+def _pending_reply_count(db: Session, task_id: int) -> int:
+    return (
+        db.scalar(
+            select(func.count())
+            .select_from(ReplyJob)
+            .where(
+                ReplyJob.task_id == task_id,
+                ReplyJob.status.in_(("pending", "running")),
+            )
+        )
+        or 0
+    )
 
 
 def _finish_task(db: Session, task: Task) -> None:
