@@ -173,8 +173,9 @@ def _enter_cooldown(
 def _wait_cooldown(db: Session, task_id: int) -> bool:
     """等待冷却结束并切回运行态；期间任务被暂停或删除则返回 False。"""
     while True:
-        # 先结束当前事务，否则 MySQL REPEATABLE READ 下一直读到旧快照，感知不到暂停/删除
+        # 先结束当前事务并清掉对象缓存，否则感知不到暂停/删除/恢复
         db.rollback()
+        db.expire_all()
         task = db.get(Task, task_id)
         if task is None or task.status != TaskStatus.COOLDOWN.value:
             return False
@@ -202,7 +203,9 @@ def _wait_cooldown(db: Session, task_id: int) -> bool:
 def _wait_verifying(db: Session, task_id: int) -> bool:
     """等待手动验证完成：verify_service 验证通过后会把任务切回 running。"""
     while True:
+        # expire_on_commit=False 时 rollback 不会刷新已加载对象，需显式 expire
         db.rollback()
+        db.expire_all()
         task = db.get(Task, task_id)
         if task is None or task.status != TaskStatus.VERIFYING.value:
             return task is not None and task.status == TaskStatus.RUNNING.value
@@ -433,6 +436,9 @@ def _fetch_page(
     """优先接口通道，签名缺失或命中风控时降级到浏览器通道。"""
     try:
         return client.fetch_comments(shard.aweme_id, shard.cursor, settings.crawl_page_size), False
+    except SlideVerifyError:
+        # 滑块验证需要人工处理，不降级到无头浏览器通道
+        raise
     except (CrawlError, SignatureError):
         # 当前线程的签名页面与浏览器通道的 Playwright 实例不能同时存在，先关闭
         client.close_signer()
@@ -489,24 +495,16 @@ def _handle_verify(account: Account, aweme_id: str | None, db: Session) -> bool:
 
     deadline = time.time() + max(30, settings.crawl_verify_timeout) + 30
     while time.time() < deadline:
-        db.rollback()
-        acc = db.get(Account, account.id)
-        if acc is None:
-            return False
-        if acc.status == "active":
-            account.cookie = acc.cookie
-            account.storage_state = acc.storage_state
+        db.expire_all()
+        orm_state = db.get(Account, account.id)
+        if orm_state is not None and orm_state.status == "active":
+            account.cookie = orm_state.cookie
+            account.storage_state = orm_state.storage_state
             return True
         session = verify_service.get_account_verify_session(account.id)
-        if session is None or session.status in ("timeout", "cancelled", "failed"):
+        if session is None or session.status in ("success", "timeout", "cancelled", "failed"):
             break
         time.sleep(1.5)
-    db.rollback()
-    acc = db.get(Account, account.id)
-    if acc is not None and acc.status == "verifying":
-        # 验证未完成：冻结该账号，避免后续请求反复触发
-        acc.status = "frozen"
-        db.commit()
     return False
 
 
@@ -568,13 +566,17 @@ def _run_shard_parallel(
                     return
                 cursor = page_index * page_size
                 # 命中滑块验证时可用同一账号继续：先手动验证再重试当前页
+                verify_attempts = 0
                 while True:
                     try:
                         raw = client.fetch_comments(aweme_id, cursor, page_size)
                         break
                     except SlideVerifyError as exc:
-                        if settings.crawl_verify_enabled and _handle_verify(
-                            account, aweme_id, thread_db
+                        verify_attempts += 1
+                        if (
+                            settings.crawl_verify_enabled
+                            and verify_attempts <= 2
+                            and _handle_verify(account, aweme_id, thread_db)
                         ):
                             client.close()
                             client = _new_client(thread_db, account)
@@ -760,13 +762,17 @@ def _run_reply_jobs_parallel(db: Session, task: Task, accounts: list[Account]) -
                     return
                 if job is None:
                     continue
+                verify_attempts = 0
                 while True:
                     try:
                         _run_reply_job(thread_db, task_row, job, client)
                         break
                     except SlideVerifyError as exc:
-                        if settings.crawl_verify_enabled and _handle_verify(
-                            account, job.aweme_id, thread_db
+                        verify_attempts += 1
+                        if (
+                            settings.crawl_verify_enabled
+                            and verify_attempts <= 2
+                            and _handle_verify(account, job.aweme_id, thread_db)
                         ):
                             client.close()
                             client = _new_client(thread_db, account)

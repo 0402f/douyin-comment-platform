@@ -10,6 +10,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
@@ -19,7 +20,15 @@ from app.crawler.browser import launch_browser, new_browser_context
 from app.models.account import Account
 from app.models.task import Task, TaskStatus
 
-logger = logging.getLogger(__name__)
+_LOG_DIR = Path(__file__).resolve().parents[2] / "logs"
+_LOG_DIR.mkdir(parents=True, exist_ok=True)
+logger = logging.getLogger("verify")
+if not logger.handlers:
+    logger.setLevel(logging.INFO)
+    _handler = logging.FileHandler(_LOG_DIR / "verify.log", encoding="utf-8")
+    _handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    logger.addHandler(_handler)
+    logger.propagate = False
 
 # 验证页上常见的滑块/安全验证特征
 _CAPTCHA_SELECTORS = (
@@ -28,8 +37,11 @@ _CAPTCHA_SELECTORS = (
     ".verify-bar",
     "#captcha-verify-image",
     ".captcha_verify_slide",
+    ".captcha_verify_bar",
+    "#verify-bar",
 )
-_CAPTCHA_KEYWORDS = ("拖动滑块", "完成验证", "安全验证", "请按住滑块")
+_CAPTCHA_KEYWORDS = ("拖动滑块", "完成验证", "安全验证", "请按住滑块", "点击完成验证")
+_FRAME_KEYWORDS = ("captcha", "verify", "bdturing", "rmc.bytedance")
 _VIDEO_PAGE = "https://www.douyin.com/video/{aweme_id}"
 
 
@@ -108,18 +120,59 @@ def cancel_verify_session(session_id: str) -> bool:
 
 
 def _detect_captcha(page) -> bool:
-    """检查当前页面是否仍停留在安全验证/滑块页面。"""
+    """检查当前页面（含 iframe）是否出现或停留在安全验证/滑块页面。"""
     try:
         url = page.url.lower()
-        if "verify" in url or "captcha" in url:
+        if "verify" in url or "captcha" in url or "bdturing" in url:
             return True
         for selector in _CAPTCHA_SELECTORS:
             if page.locator(selector).count() > 0:
                 return True
         body = page.evaluate("() => (document.body ? document.body.innerText : '')") or ""
-        return any(word in body for word in _CAPTCHA_KEYWORDS)
+        if any(word in body for word in _CAPTCHA_KEYWORDS):
+            return True
     except Exception:
-        return False
+        pass
+    main_frame = getattr(page, "main_frame", None)
+    for frame in getattr(page, "frames", []):
+        if main_frame is not None and frame == main_frame:
+            continue
+        try:
+            frame_url = (frame.url or "").lower()
+            if frame_url and any(word in frame_url for word in _FRAME_KEYWORDS):
+                return True
+            for selector in _CAPTCHA_SELECTORS:
+                if frame.locator(selector).count() > 0:
+                    return True
+            frame_body = frame.evaluate("() => (document.body ? document.body.innerText : '')") or ""
+            if any(word in frame_body for word in _CAPTCHA_KEYWORDS):
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def _trigger_captcha(page) -> None:
+    """主动触发回复接口请求：展开评论区里的「展开回复」，让平台弹出滑块验证。"""
+    try:
+        page.mouse.move(900, 500)
+        page.mouse.wheel(0, 900)
+        page.wait_for_timeout(800)
+    except Exception:
+        pass
+    try:
+        buttons = page.locator("button.comment-reply-expand-btn", has_text="展开")
+        total = buttons.count()
+    except Exception:
+        total = 0
+    for index in range(min(total, 3)):
+        try:
+            button = buttons.nth(index)
+            button.scroll_into_view_if_needed(timeout=1500)
+            button.click(timeout=2000)
+            page.wait_for_timeout(700)
+        except Exception:
+            continue
 
 
 def _read_cookies(context) -> tuple[str, str | None, str | None]:
@@ -197,15 +250,45 @@ def _run_verify(session: VerifySession, cookie: str, storage_state: str | None) 
                     if session.aweme_id
                     else "https://www.douyin.com/"
                 )
+                logger.info("账号 %s 验证窗口打开：%s", session.account_id, target)
                 page.goto(target, wait_until="domcontentloaded", timeout=40000)
 
+                def any_captcha() -> bool:
+                    for item in list(context.pages):
+                        try:
+                            if _detect_captcha(item):
+                                return True
+                        except Exception:
+                            continue
+                    return False
+
+                # 只有真正出现过滑块、之后又消失，才算用户完成了验证；
+                # 避免页面没触发验证时被误判为通过而反复弹窗
+                seen_captcha = False
                 cleared_since: float | None = None
+                last_trigger = 0.0
+                trigger_attempts = 0
                 while time.time() < deadline and not session.cancel_event.is_set():
                     page.wait_for_timeout(int(max(0.2, settings.crawl_verify_poll_seconds) * 1000))
-                    if _detect_captcha(page):
+                    if any_captcha():
+                        if not seen_captcha:
+                            logger.info("账号 %s 验证页出现滑块", session.account_id)
+                            session.message = "请在弹出的浏览器窗口中拖动滑块完成验证"
+                        seen_captcha = True
                         cleared_since = None
                         continue
-                    # 连续 2 次检测不到验证页才认为已通过
+
+                    if not seen_captcha:
+                        now = time.time()
+                        if now - last_trigger >= 4.0 and trigger_attempts < 20:
+                            last_trigger = now
+                            trigger_attempts += 1
+                            _trigger_captcha(page)
+                            if trigger_attempts == 1:
+                                session.message = "正在触发安全验证，请稍候..."
+                        continue
+
+                    # 已出现过滑块：连续 2 秒检测不到验证页才认为已通过
                     if cleared_since is None:
                         cleared_since = time.time()
                         continue
@@ -223,11 +306,19 @@ def _run_verify(session: VerifySession, cookie: str, storage_state: str | None) 
                 if session.cancel_event.is_set():
                     session.status = "cancelled"
                     session.message = "已取消验证"
+                    logger.info("账号 %s 已取消验证", session.account_id)
                     _freeze_account(session.account_id)
                     _release_pending_tasks(TaskStatus.PAUSED.value, "已取消手动验证，可在账号池重新验证后恢复任务")
+                elif not seen_captcha:
+                    session.status = "timeout"
+                    session.message = "未检测到滑块验证，账号保持冻结，请稍后重试或更换网络/账号"
+                    logger.warning("账号 %s 验证超时：未出现滑块", session.account_id)
+                    _freeze_account(session.account_id)
+                    _release_pending_tasks(TaskStatus.PAUSED.value, "未触发滑块验证，可在账号池点击「去验证」重试")
                 else:
                     session.status = "timeout"
                     session.message = "等待验证超时，请在账号池点击「去验证」"
+                    logger.warning("账号 %s 验证超时：滑块未完成", session.account_id)
                     _freeze_account(session.account_id)
                     _release_pending_tasks(TaskStatus.PAUSED.value, "等待手动验证超时，可在账号池重新验证后恢复任务")
             finally:
