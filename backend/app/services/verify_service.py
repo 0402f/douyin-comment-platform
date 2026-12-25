@@ -18,7 +18,8 @@ from app.core.config import settings
 from app.core.database import SessionLocal
 from app.crawler.browser import launch_browser, new_browser_context
 from app.models.account import Account
-from app.models.task import Task, TaskStatus
+from app.models.task import Task, TaskShard, TaskStatus
+from sqlalchemy import select
 
 _LOG_DIR = Path(__file__).resolve().parents[2] / "logs"
 _LOG_DIR.mkdir(parents=True, exist_ok=True)
@@ -30,18 +31,40 @@ if not logger.handlers:
     logger.addHandler(_handler)
     logger.propagate = False
 
-# 验证页上常见的滑块/安全验证特征
+# 验证页（滑块/拼图）的可见元素特征；页面自带隐藏的 rmc-nocaptcha iframe，必须判断可见性
 _CAPTCHA_SELECTORS = (
     "#captcha_container",
     ".captcha_verify_container",
     ".verify-bar",
+    ".captcha_verify_bar",
     "#captcha-verify-image",
     ".captcha_verify_slide",
-    ".captcha_verify_bar",
     "#verify-bar",
 )
-_CAPTCHA_KEYWORDS = ("拖动滑块", "完成验证", "安全验证", "请按住滑块", "点击完成验证")
-_FRAME_KEYWORDS = ("captcha", "verify", "bdturing", "rmc.bytedance")
+_CAPTCHA_KEYWORDS = (
+    "拖动滑块",
+    "完成验证",
+    "安全验证",
+    "请按住滑块",
+    "点击完成验证",
+    "拖动完成",
+    "拼图",
+)
+_DETECT_SCRIPT = """(sels) => {
+    const visible = (el) => {
+        const rect = el.getBoundingClientRect();
+        const style = getComputedStyle(el);
+        return rect.width > 0 && rect.height > 0 && style.display !== 'none'
+            && style.visibility !== 'hidden' && parseFloat(style.opacity || '1') > 0;
+    };
+    for (const sel of sels) {
+        const nodes = document.querySelectorAll(sel);
+        for (const node of nodes) {
+            if (visible(node)) return sel;
+        }
+    }
+    return '';
+}"""
 _VIDEO_PAGE = "https://www.douyin.com/video/{aweme_id}"
 
 
@@ -79,6 +102,17 @@ def start_verify_session(account_id: int, aweme_id: str | None = None) -> Verify
             cookie = account.cookie or ""
             storage_state = account.storage_state
             account.status = "verifying"
+            if aweme_id is None:
+                # 手动「去验证」时沿用最近任务的作品页，打开后才能触发回复滑块
+                shard = db.scalars(
+                    select(TaskShard)
+                    .join(Task, Task.id == TaskShard.task_id)
+                    .where(Task.status.in_(("running", "verifying", "paused")))
+                    .order_by(TaskShard.id.desc())
+                    .limit(1)
+                ).first()
+                if shard is not None:
+                    aweme_id = shard.aweme_id
             db.commit()
         finally:
             db.close()
@@ -119,17 +153,21 @@ def cancel_verify_session(session_id: str) -> bool:
     return True
 
 
-def _detect_captcha(page) -> bool:
-    """检查当前页面（含 iframe）是否出现或停留在安全验证/滑块页面。"""
+def _frame_captcha_text(frame) -> str:
     try:
-        url = page.url.lower()
-        if "verify" in url or "captcha" in url or "bdturing" in url:
+        body = frame.evaluate("() => (document.body ? document.body.innerText : '')") or ""
+    except Exception:
+        return ""
+    return body if any(word in body for word in _CAPTCHA_KEYWORDS) else ""
+
+
+def _detect_captcha(page) -> bool:
+    """检查页面或任意 iframe 中是否出现可见的滑块/拼图验证元素。"""
+    try:
+        frame = getattr(page, "main_frame", None) or page
+        if frame.evaluate(_DETECT_SCRIPT, list(_CAPTCHA_SELECTORS)):
             return True
-        for selector in _CAPTCHA_SELECTORS:
-            if page.locator(selector).count() > 0:
-                return True
-        body = page.evaluate("() => (document.body ? document.body.innerText : '')") or ""
-        if any(word in body for word in _CAPTCHA_KEYWORDS):
+        if _frame_captcha_text(frame):
             return True
     except Exception:
         pass
@@ -138,14 +176,10 @@ def _detect_captcha(page) -> bool:
         if main_frame is not None and frame == main_frame:
             continue
         try:
-            frame_url = (frame.url or "").lower()
-            if frame_url and any(word in frame_url for word in _FRAME_KEYWORDS):
+            # 抖音页面常驻隐藏的 rmc-nocaptcha iframe，只有可见验证元素才算
+            if frame.evaluate(_DETECT_SCRIPT, list(_CAPTCHA_SELECTORS)):
                 return True
-            for selector in _CAPTCHA_SELECTORS:
-                if frame.locator(selector).count() > 0:
-                    return True
-            frame_body = frame.evaluate("() => (document.body ? document.body.innerText : '')") or ""
-            if any(word in frame_body for word in _CAPTCHA_KEYWORDS):
+            if _frame_captcha_text(frame):
                 return True
         except Exception:
             continue
@@ -280,12 +314,12 @@ def _run_verify(session: VerifySession, cookie: str, storage_state: str | None) 
 
                     if not seen_captcha:
                         now = time.time()
-                        if now - last_trigger >= 4.0 and trigger_attempts < 20:
+                        if now - last_trigger >= 4.0 and trigger_attempts < 30:
                             last_trigger = now
                             trigger_attempts += 1
                             _trigger_captcha(page)
                             if trigger_attempts == 1:
-                                session.message = "正在触发安全验证，请稍候..."
+                                session.message = "正在打开评论区触发安全验证，请稍候..."
                         continue
 
                     # 已出现过滑块：连续 2 秒检测不到验证页才认为已通过
